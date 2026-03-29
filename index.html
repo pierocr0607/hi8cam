@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Hi8 Cam">
+<title>Sony Hi8 Handycam</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+body{background:#1a1a1a;color:#ccc;font-family:'Courier New',monospace;height:100vh;overflow:hidden;display:flex;flex-direction:column}
+#viewfinder{position:relative;width:100%;flex:1;background:#000;overflow:hidden;min-height:0}
+#main-canvas{width:100%;height:100%;display:block;object-fit:cover}
+#overlay-canvas{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
+
+/* HUD - Sony style viewfinder UI */
+#hud{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;font-family:'Courier New',monospace}
+#hud-top{position:absolute;top:8px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start}
+#hud-bottom{position:absolute;bottom:8px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-end}
+.hud-text{font-size:13px;color:#fff;text-shadow:1px 1px 0 #000,0 0 4px rgba(0,0,0,0.8);letter-spacing:1px;line-height:1.5}
+.hud-text.orange{color:#ff9900;text-shadow:1px 1px 0 #000}
+.hud-text.red{color:#ff3333}
+#rec-indicator{display:flex;align-items:center;gap:5px}
+#rec-dot{width:9px;height:9px;border-radius:50%;background:#ff2222;display:none}
+#rec-dot.active{display:block;animation:recblink 0.8s infinite}
+@keyframes recblink{0%,49%{opacity:1}50%,100%{opacity:0}}
+#tape-counter{font-size:12px;color:#fff;text-shadow:1px 1px 0 #000}
+#battery{font-size:12px;color:#fff;text-shadow:1px 1px 0 #000}
+#zoom-bar-wrap{position:absolute;right:10px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:3px}
+#zoom-label{font-size:10px;color:#fff;text-shadow:1px 1px 0 #000;letter-spacing:1px}
+#zoom-bar-bg{width:8px;height:80px;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.4);border-radius:2px;position:relative}
+#zoom-bar-fill{position:absolute;bottom:0;left:0;width:100%;background:#fff;border-radius:1px;transition:height 0.1s}
+#zoom-val{font-size:10px;color:#fff;text-shadow:1px 1px 0 #000}
+#focus-box{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:80px;height:60px;border:1px solid rgba(255,255,255,0.6);pointer-events:none;display:none}
+#focus-box::before,#focus-box::after{content:'';position:absolute;background:rgba(255,255,255,0.6)}
+#focus-box::before{top:-1px;left:10px;right:10px;height:1px}
+#focus-box::after{bottom:-1px;left:10px;right:10px;height:1px}
+
+/* Controls panel */
+#controls-panel{background:#111;border-top:2px solid #333;padding:10px 12px;display:flex;flex-direction:column;gap:8px;flex-shrink:0}
+#top-controls{display:flex;gap:8px;align-items:center}
+#zoom-controls{display:flex;gap:0;align-items:center;border:1px solid #444;border-radius:4px;overflow:hidden}
+.zoom-btn{background:#1a1a1a;color:#ccc;border:none;padding:10px 14px;font-family:'Courier New',monospace;font-size:14px;cursor:pointer;font-weight:bold}
+.zoom-btn:active{background:#333}
+#zoom-speed-wrap{display:flex;flex-direction:column;gap:2px;flex:1}
+#zoom-speed-label{font-size:10px;color:#666;letter-spacing:1px}
+#zoom-speed{width:100%}
+#rec-btn{background:#cc0000;color:#fff;border:none;border-radius:4px;padding:10px 16px;font-family:'Courier New',monospace;font-size:12px;letter-spacing:2px;cursor:pointer;font-weight:bold;min-width:64px}
+#rec-btn.recording{background:#ff2222;animation:recpulse 0.8s infinite}
+@keyframes recpulse{0%,100%{background:#ff2222}50%{background:#990000}}
+#bottom-controls{display:flex;gap:6px}
+.ctrl-btn{flex:1;background:#1a1a1a;color:#bbb;border:1px solid #333;border-radius:4px;padding:9px 4px;font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;cursor:pointer;text-align:center}
+.ctrl-btn:active{background:#2a2a2a;color:#fff}
+.ctrl-btn.on{background:#1a1400;border-color:#665500;color:#ffdd44}
+#effect-row{display:flex;gap:6px}
+.effect-btn{flex:1;background:#111;color:#777;border:1px solid #2a2a2a;border-radius:3px;padding:7px 2px;font-family:'Courier New',monospace;font-size:10px;letter-spacing:1px;cursor:pointer;text-align:center}
+.effect-btn.on{background:#001a00;border-color:#336633;color:#88dd88}
+
+input[type=range]{width:100%;height:4px;-webkit-appearance:none;background:#333;border-radius:2px;outline:none;cursor:pointer}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#cc8800;border:2px solid #ffcc44}
+</style>
+</head>
+<body>
+
+<div id="viewfinder">
+  <canvas id="main-canvas"></canvas>
+  <canvas id="overlay-canvas"></canvas>
+
+  <div id="hud">
+    <div id="hud-top">
+      <div>
+        <div id="rec-indicator">
+          <div id="rec-dot"></div>
+          <span class="hud-text red" id="rec-text" style="display:none">REC</span>
+          <span class="hud-text" id="standby-text">STANDBY</span>
+        </div>
+        <div class="hud-text" id="mode-text">SP</div>
+      </div>
+      <div style="text-align:right">
+        <div class="hud-text" id="battery">▮▮▮▮ BATT</div>
+        <div class="hud-text" id="tape-counter">0:00:00</div>
+      </div>
+    </div>
+
+    <div id="zoom-bar-wrap">
+      <div id="zoom-label">T</div>
+      <div id="zoom-bar-bg"><div id="zoom-bar-fill" style="height:5%"></div></div>
+      <div id="zoom-label">W</div>
+      <div id="zoom-val">x1</div>
+    </div>
+
+    <div id="focus-box"></div>
+
+    <div id="hud-bottom">
+      <div class="hud-text orange" id="datetime-hud"></div>
+      <div class="hud-text" id="tape-remaining">Hi8  SP  120min</div>
+    </div>
+  </div>
+</div>
+
+<div id="controls-panel">
+  <div id="top-controls">
+    <div id="zoom-controls">
+      <button class="zoom-btn" id="zoom-out-btn">W</button>
+      <button class="zoom-btn" id="zoom-in-btn">T</button>
+    </div>
+    <div id="zoom-speed-wrap">
+      <div id="zoom-speed-label">ZOOM SPEED ◀ SLOW · FAST ▶</div>
+      <input type="range" id="zoom-speed" min="1" max="5" value="2" step="1">
+    </div>
+    <button id="rec-btn" onclick="toggleRec()">● REC</button>
+  </div>
+
+  <div id="bottom-controls">
+    <button class="ctrl-btn" onclick="startCamera()">📷 CAMERA</button>
+    <button class="ctrl-btn" onclick="openPhoto()">🖼 PHOTO</button>
+    <button class="ctrl-btn" onclick="openVideo()">📼 VIDEO</button>
+    <button class="ctrl-btn on" id="date-btn" onclick="toggleDate()">⏱ DATE</button>
+    <button class="ctrl-btn" onclick="saveFrame()">💾 SAVE</button>
+  </div>
+
+  <div id="effect-row">
+    <button class="effect-btn on" id="scanlines-btn" onclick="toggleEffect('scanlines')">SCAN</button>
+    <button class="effect-btn on" id="interlace-btn" onclick="toggleEffect('interlace')">INTERLACE</button>
+    <button class="effect-btn on" id="chroma-btn" onclick="toggleEffect('chroma')">CHROMA</button>
+    <button class="effect-btn on" id="noise-btn" onclick="toggleEffect('noise')">NOISE</button>
+    <button class="effect-btn on" id="vignette-btn" onclick="toggleEffect('vignette')">VIGNETTE</button>
+    <button class="effect-btn" id="nightshot-btn" onclick="toggleEffect('nightshot')">NIGHTSHOT</button>
+  </div>
+</div>
+
+<input type="file" id="photo-input" accept="image/*" style="display:none" onchange="loadPhoto(event)">
+<input type="file" id="video-input" accept="video/*" style="display:none" onchange="loadVideoFile(event)">
+
+<script>
+const mainCanvas = document.getElementById('main-canvas');
+const ctx = mainCanvas.getContext('2d', {willReadFrequently: true});
+const overlayCanvas = document.getElementById('overlay-canvas');
+const octx = overlayCanvas.getContext('2d');
+const sourceVideo = document.createElement('video');
+sourceVideo.playsInline = true;
+sourceVideo.muted = true;
+sourceVideo.loop = true;
+
+let W = 640, H = 480;
+let animId = null;
+let cameraStream = null;
+let mode = 'idle';
+let loadedImage = null;
+let isRecording = false;
+let tapeSeconds = 0;
+let tapeTimer = null;
+let zoomLevel = 1.0;
+let zoomTarget = 1.0;
+let zoomMin = 1.0, zoomMax = 20.0;
+let zoomInPressed = false, zoomOutPressed = false;
+let showDate = true;
+let effects = { scanlines:true, interlace:true, chroma:true, noise:true, vignette:true, nightshot:false };
+let frameCount = 0;
+let lastTrackingGlitch = 0;
+let trackingGlitchY = 0;
+let trackingGlitchH = 0;
+
+function setSize(w, h) {
+  W = w; H = h;
+  mainCanvas.width = W; mainCanvas.height = H;
+  overlayCanvas.width = W; overlayCanvas.height = H;
+}
+
+function getZoomSpeed() {
+  const s = parseInt(document.getElementById('zoom-speed').value);
+  return [0.005, 0.012, 0.025, 0.05, 0.1][s-1];
+}
+
+// Zoom buttons - hold to zoom
+document.getElementById('zoom-in-btn').addEventListener('touchstart', e => { e.preventDefault(); zoomInPressed = true; showFocusBox(); });
+document.getElementById('zoom-in-btn').addEventListener('touchend', e => { e.preventDefault(); zoomInPressed = false; });
+document.getElementById('zoom-out-btn').addEventListener('touchstart', e => { e.preventDefault(); zoomOutPressed = true; showFocusBox(); });
+document.getElementById('zoom-out-btn').addEventListener('touchend', e => { e.preventDefault(); zoomOutPressed = false; });
+document.getElementById('zoom-in-btn').addEventListener('mousedown', () => { zoomInPressed = true; showFocusBox(); });
+document.getElementById('zoom-in-btn').addEventListener('mouseup', () => { zoomInPressed = false; });
+document.getElementById('zoom-out-btn').addEventListener('mousedown', () => { zoomOutPressed = true; showFocusBox(); });
+document.getElementById('zoom-out-btn').addEventListener('mouseup', () => { zoomOutPressed = false; });
+
+let focusBoxTimeout = null;
+function showFocusBox() {
+  document.getElementById('focus-box').style.display = 'block';
+  clearTimeout(focusBoxTimeout);
+  focusBoxTimeout = setTimeout(() => { document.getElementById('focus-box').style.display = 'none'; }, 1500);
+}
+
+function updateZoom() {
+  const speed = getZoomSpeed();
+  if (zoomInPressed) zoomLevel = Math.min(zoomMax, zoomLevel + speed * zoomLevel * 0.3);
+  if (zoomOutPressed) zoomLevel = Math.max(zoomMin, zoomLevel - speed * zoomLevel * 0.3);
+  const pct = ((zoomLevel - zoomMin) / (zoomMax - zoomMin)) * 100;
+  document.getElementById('zoom-bar-fill').style.height = pct + '%';
+  document.getElementById('zoom-val').textContent = 'x' + zoomLevel.toFixed(1);
+}
+
+function toggleRec() {
+  if (mode === 'idle') { alert('Primero activa la cámara.'); return; }
+  isRecording = !isRecording;
+  const btn = document.getElementById('rec-btn');
+  const dot = document.getElementById('rec-dot');
+  const recText = document.getElementById('rec-text');
+  const standby = document.getElementById('standby-text');
+  if (isRecording) {
+    btn.textContent = '■ STOP';
+    btn.classList.add('recording');
+    dot.classList.add('active');
+    recText.style.display = 'inline';
+    standby.style.display = 'none';
+    tapeTimer = setInterval(() => {
+      tapeSeconds++;
+      const h = Math.floor(tapeSeconds/3600);
+      const m = Math.floor((tapeSeconds%3600)/60);
+      const s = tapeSeconds%60;
+      document.getElementById('tape-counter').textContent =
+        h+':'+(m<10?'0':'')+m+':'+(s<10?'0':'')+s;
+    }, 1000);
+  } else {
+    btn.textContent = '● REC';
+    btn.classList.remove('recording');
+    dot.classList.remove('active');
+    recText.style.display = 'none';
+    standby.style.display = 'inline';
+    clearInterval(tapeTimer);
+  }
+}
+
+function toggleDate() {
+  showDate = !showDate;
+  document.getElementById('date-btn').classList.toggle('on', showDate);
+  document.getElementById('datetime-hud').style.display = showDate ? '' : 'none';
+}
+
+function toggleEffect(name) {
+  effects[name] = !effects[name];
+  document.getElementById(name+'-btn').classList.toggle('on', effects[name]);
+}
+
+async function startCamera() {
+  stopAll();
+  try {
+    document.getElementById('standby-text').textContent = 'SEARCHING...';
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode:'environment', width:{ideal:1280}, height:{ideal:960} },
+      audio: false
+    });
+    cameraStream = stream;
+    sourceVideo.srcObject = stream;
+    sourceVideo.src = '';
+    await sourceVideo.play();
+    mode = 'camera';
+    document.getElementById('standby-text').textContent = 'STANDBY';
+    setSize(sourceVideo.videoWidth || 640, sourceVideo.videoHeight || 480);
+    startLoop();
+  } catch(e) {
+    document.getElementById('standby-text').textContent = 'NO SIGNAL';
+    alert('Permite el acceso a la cámara en Ajustes → Safari → Cámara');
+  }
+}
+
+function openPhoto() { document.getElementById('photo-input').click(); }
+function openVideo() { document.getElementById('video-input').click(); }
+
+function loadPhoto(e) {
+  const file = e.target.files[0]; if (!file) return;
+  stopAll();
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    loadedImage = img;
+    setSize(img.width, img.height);
+    mode = 'photo';
+    startLoop();
+  };
+  img.src = url;
+  e.target.value = '';
+}
+
+function loadVideoFile(e) {
+  const file = e.target.files[0]; if (!file) return;
+  stopAll();
+  sourceVideo.srcObject = null;
+  sourceVideo.src = URL.createObjectURL(file);
+  sourceVideo.play();
+  sourceVideo.onloadedmetadata = () => {
+    setSize(sourceVideo.videoWidth||640, sourceVideo.videoHeight||480);
+    mode = 'video';
+    startLoop();
+    document.getElementById('standby-text').textContent = 'PLAY';
+  };
+  e.target.value = '';
+}
+
+function stopAll() {
+  if (animId) { cancelAnimationFrame(animId); animId = null; }
+  if (cameraStream) { cameraStream.getTracks().forEach(t=>t.stop()); cameraStream=null; }
+  if (isRecording) { toggleRec(); }
+  sourceVideo.pause();
+  loadedImage = null;
+  mode = 'idle';
+  zoomLevel = 1.0;
+  document.getElementById('standby-text').textContent = 'STANDBY';
+  drawStatic();
+}
+
+function startLoop() {
+  if (animId) cancelAnimationFrame(animId);
+  function loop() {
+    updateZoom();
+    const src = (mode==='camera'||mode==='video') ? sourceVideo : loadedImage;
+    if (src) {
+      if (mode==='camera'||mode==='video') {
+        if (sourceVideo.readyState >= 2) renderFrame(src);
+      } else {
+        renderFrame(src);
+      }
+    }
+    updateHUD();
+    animId = requestAnimationFrame(loop);
+  }
+  loop();
+}
+
+function renderFrame(source) {
+  frameCount++;
+
+  // Draw with zoom
+  ctx.save();
+  ctx.clearRect(0, 0, W, H);
+  const scale = zoomLevel;
+  const dx = (W - W/scale) / 2;
+  const dy = (H - H/scale) / 2;
+  ctx.drawImage(source, dx, dy, W/scale, H/scale, 0, 0, W, H);
+  ctx.restore();
+
+  const imgData = ctx.getImageData(0, 0, W, H);
+  const d = imgData.data;
+  const orig = new Uint8ClampedArray(d);
+
+  const isNight = effects.nightshot;
+  const chromaAmt = effects.chroma ? 8 : 0;
+
+  // Random tracking glitch
+  let glitchActive = false;
+  let glitchY = 0, glitchH = 0, glitchX = 0;
+  if (frameCount - lastTrackingGlitch > 90 + Math.random() * 200) {
+    if (Math.random() < 0.3) {
+      lastTrackingGlitch = frameCount;
+      glitchActive = true;
+      glitchY = Math.floor(Math.random() * H * 0.8);
+      glitchH = Math.floor(3 + Math.random() * 15);
+      glitchX = Math.floor((Math.random()-0.5) * 20);
+    }
+  }
+
+  for (let y = 0; y < H; y++) {
+    const isGlitchLine = glitchActive && y >= glitchY && y < glitchY + glitchH;
+    const lineXoff = isGlitchLine ? glitchX : 0;
+
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+
+      // Chroma aberration - Hi8 has red bleed to the right
+      const rx = Math.min(W-1, x + chromaAmt + lineXoff);
+      const bx = Math.max(0, x - Math.floor(chromaAmt*0.5) + lineXoff);
+      const gx = Math.max(0, Math.min(W-1, x + lineXoff));
+      const ri = (y * W + rx) * 4;
+      const bi = (y * W + bx) * 4;
+      const gi = (y * W + gx) * 4;
+
+      let r = orig[ri];
+      let g = orig[gi+1];
+      let b = orig[bi+2];
+
+      if (isNight) {
+        // NightShot: greenish infrared look
+        const lum = r*0.299 + g*0.587 + b*0.114;
+        r = lum * 0.3;
+        g = lum * 1.1;
+        b = lum * 0.3;
+      } else {
+        // Hi8 color signature: warm, slightly boosted saturation, red push
+        // Convert to "Hi8 color space"
+        r = r * 1.12;
+        g = g * 0.98;
+        b = b * 0.78;
+
+        // Slight saturation boost (Hi8 CCD oversaturated)
+        const lum = r*0.299 + g*0.587 + b*0.114;
+        r = lum + (r-lum) * 1.25;
+        g = lum + (g-lum) * 1.15;
+        b = lum + (b-lum) * 1.1;
+      }
+
+      // Brightness/contrast - Hi8 slightly crushes blacks
+      r = (r - 10) * 1.05;
+      g = (g - 10) * 1.05;
+      b = (b - 8)  * 1.05;
+
+      // CCD noise (Hi8 specific - luminance noise pattern)
+      if (effects.noise) {
+        const n = (Math.random() - 0.5) * 18;
+        const cn = (Math.random() - 0.5) * 6;
+        r += n + cn; g += n; b += n - cn;
+      }
+
+      // Interlacing - even/odd field
+      if (effects.interlace && (y % 2 === 1)) {
+        // Odd lines get slight blur with line above
+        const pi = ((y-1) * W + x) * 4;
+        r = r*0.6 + orig[pi]*0.4;
+        g = g*0.6 + orig[pi+1]*0.4;
+        b = b*0.6 + orig[pi+2]*0.4;
+      }
+
+      // Scanlines
+      if (effects.scanlines) {
+        const sf = (y % 2 === 0) ? 0.82 : 1.0;
+        r *= sf; g *= sf; b *= sf;
+      }
+
+      // Vignette
+      if (effects.vignette) {
+        const vx = (x/W - 0.5)*2;
+        const vy = (y/H - 0.5)*2;
+        const v = 1 - 0.4*(vx*vx + vy*vy);
+        r*=v; g*=v; b*=v;
+      }
+
+      // Glitch brightness shift on glitch lines
+      if (isGlitchLine) { r*=1.3; g*=1.2; b*=1.1; }
+
+      d[i]   = Math.max(0, Math.min(255, r));
+      d[i+1] = Math.max(0, Math.min(255, g));
+      d[i+2] = Math.max(0, Math.min(255, b));
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+
+  // Overlay canvas - HUD artifacts
+  octx.clearRect(0, 0, W, H);
+
+  // Horizontal bleed line (Hi8 characteristic) - rare
+  if (Math.random() < 0.008) {
+    const ly = Math.floor(Math.random() * H);
+    octx.fillStyle = `rgba(255,200,100,${0.04 + Math.random()*0.08})`;
+    octx.fillRect(0, ly, W, 1 + Math.floor(Math.random()*2));
+  }
+
+  // Top edge noise band
+  if (Math.random() < 0.05) {
+    octx.fillStyle = `rgba(180,160,120,${0.06 + Math.random()*0.1})`;
+    octx.fillRect(0, 0, W, 2);
+  }
+}
+
+function updateHUD() {
+  if (!showDate) {
+    document.getElementById('datetime-hud').textContent = '';
+    return;
+  }
+  const now = new Date();
+  const pad = n => String(n).padStart(2,'0');
+  // Sony Hi8 date format: '95. 6.15  9:32 AM  (or PM)
+  const yr = String(now.getFullYear()).slice(2);
+  const mo = now.getMonth()+1;
+  const dy = now.getDate();
+  let hr = now.getHours();
+  const ampm = hr >= 12 ? 'PM' : 'AM';
+  hr = hr % 12 || 12;
+  const mn = pad(now.getMinutes());
+  const sc = pad(now.getSeconds());
+  document.getElementById('datetime-hud').textContent = `'${yr}.${pad(mo)}.${pad(dy)}  ${hr}:${mn}:${sc} ${ampm}`;
+}
+
+function drawStatic() {
+  setSize(640, 480);
+  const imgData = ctx.createImageData(W, H);
+  const d = imgData.data;
+  for (let i=0;i<d.length;i+=4) {
+    const v = Math.random()*80 + 10;
+    d[i]=v*1.05; d[i+1]=v*0.95; d[i+2]=v*0.75; d[i+3]=255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+  for (let y=0;y<H;y+=2) {
+    ctx.fillStyle='rgba(0,0,0,0.25)';
+    ctx.fillRect(0,y,W,1);
+  }
+  ctx.font='bold '+Math.round(W*0.055)+'px Courier New';
+  ctx.fillStyle='rgba(220,200,120,0.75)';
+  ctx.textAlign='center';
+  ctx.fillText('NO SIGNAL', W/2, H/2-10);
+  ctx.font=Math.round(W*0.024)+'px Courier New';
+  ctx.fillStyle='rgba(220,200,120,0.4)';
+  ctx.fillText('SONY Hi8 HANDYCAM SIMULATOR', W/2, H/2+30);
+  ctx.fillText('PULSA CAMERA · PHOTO · VIDEO', W/2, H/2+55);
+  ctx.textAlign='left';
+}
+
+// Static animation when idle
+let staticTimer = setInterval(() => { if (mode==='idle') drawStatic(); }, 200);
+
+drawStatic();
+updateHUD();
+setInterval(updateHUD, 1000);
+</script>
+</body>
+</html>
